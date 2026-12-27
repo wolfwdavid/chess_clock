@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+<title>Chess Clock</title>
+<style>
+*{box-sizing:border-box;margin:0}
+html,body{height:100%}
+body{display:flex;flex-direction:column;background:#111;color:#eee;font:16px system-ui,sans-serif;touch-action:manipulation;user-select:none}
+.side{flex:1;border:0;background:#2a2a2a;color:#eee;font:700 clamp(3rem,18vw,10rem)/1 ui-monospace,monospace;font-variant-numeric:tabular-nums;cursor:pointer}
+.side{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:.08em;transition:background-color .6s}
+.side.on{background:#2e7d32;color:#fff}
+.side.orange{background:#e65100}
+.side.red{background:#b71c1c}
+.side.flag{background:#3a0c0c;color:#fff}
+.side svg{width:.45em;height:.45em;display:block}
+.pawn svg{fill:currentColor;stroke:#888;stroke-width:.8}
+#p0 .pawn{color:#000}
+#p1 .pawn{color:#fff}
+.flagmark{display:none}
+.side.flag .flagmark{display:block}
+/* phone lying flat between two players: top clock faces the far player */
+@media(pointer:coarse){#p0{transform:rotate(180deg)}}
+#bar{display:flex;flex-wrap:wrap;gap:.5rem;justify-content:center;align-items:center;padding:.5rem}
+#bar select,#bar input,#bar button{font:inherit;padding:.4rem .6rem}
+#bar input{width:4.5rem}
+#pause{min-width:6rem} /* Pause/Resume swap must not shift the bar */
+</style>
+<button class="side" id="p0"><span class="pawn" role="img" aria-label="Black"><svg viewBox="0 0 24 24"><circle cx="12" cy="6" r="4"/><path d="M9 10h6l-1 2 3 7H7l3-7z"/><rect x="5" y="19" width="14" height="3" rx="1"/></svg></span><span id="t0"></span><span class="flagmark" role="img" aria-label="Flag fallen"><svg viewBox="0 0 24 24"><path d="M6 2v20" stroke="#ddd" stroke-width="2"/><path d="M7 3l13 5-13 5z" fill="#e53935"/></svg></span></button>
+<div id="bar">
+  <select id="preset" aria-label="Time control"></select>
+  <label>min <input id="min" type="number" min="0.1" step="any"></label>
+  <label>+sec <input id="inc" type="number" min="0" step="1"></label>
+  <button id="pause">Pause</button>
+  <button id="reset">Reset</button>
+</div>
+<button class="side" id="p1"><span class="pawn" role="img" aria-label="White"><svg viewBox="0 0 24 24"><circle cx="12" cy="6" r="4"/><path d="M9 10h6l-1 2 3 7H7l3-7z"/><rect x="5" y="19" width="14" height="3" rx="1"/></svg></span><span id="t1"></span><span class="flagmark" role="img" aria-label="Flag fallen"><svg viewBox="0 0 24 24"><path d="M6 2v20" stroke="#ddd" stroke-width="2"/><path d="M7 3l13 5-13 5z" fill="#e53935"/></svg></span></button>
+<script>
+const PRESETS = {
+  Bullet: ['1+0', '1+1', '2+1'],
+  Blitz: ['3+0', '3+2', '5+0', '5+3', '5+5'],
+  Rapid: ['10+0', '10+5', '15+10', '25+10'],
+  Classical: ['30+0', '30+20', '45+45', '60+0', '60+30', '90+30', '120+0'],
+};
+const $ = id => document.getElementById(id);
+const sel = $('preset'), min = $('min'), inc = $('inc'), el = [$('p0'), $('p1')];
+let t, active, paused, over, last; // active: -1 = not started, else index of the running clock
+
+sel.innerHTML = '<option value="">Custom</option>' + Object.entries(PRESETS).map(([g, list]) =>
+  `<optgroup label="${g}">${list.map(p => `<option>${p}</option>`).join('')}</optgroup>`).join('');
+
+function fmt(ms) {
+  if (ms < 20000) return (Math.ceil(ms / 100) / 10).toFixed(1); // tenths under 20s
+  const w = Math.ceil(ms / 1000), h = Math.floor(w / 3600), m = Math.floor(w % 3600 / 60);
+  const ss = String(w % 60).padStart(2, '0');
+  return h ? `${h}:${String(m).padStart(2, '0')}:${ss}` : `${m}:${ss}`;
+}
+
+// Time comes from clock deltas, not tick counts, so a throttled tab can't drift.
+function sync() {
+  const now = performance.now();
+  if (active >= 0 && !paused && !over) {
+    t[active] -= now - last;
+    if (t[active] <= 0) { t[active] = 0; over = true; }
+  }
+  last = now;
+}
+
+function render() {
+  el.forEach((e, i) => {
+    $('t' + i).textContent = fmt(t[i]);
+    // running side: green, orange from 1 minute, red from 20 seconds
+    const low = t[i] <= 20000 ? ' red' : t[i] <= 60000 ? ' orange' : '';
+    e.className = 'side' + (over && t[i] === 0 ? ' flag' : i === active && !paused ? ' on' + low : '');
+  });
+  const running = active >= 0 && !paused && !over;
+  $('pause').textContent = paused ? 'Resume' : 'Pause';
+  // settings and reset are locked while a clock is running, so a stray tap can't wipe a game
+  sel.disabled = min.disabled = inc.disabled = $('reset').disabled = running;
+}
+
+function press(i) {
+  sync();
+  if (!over && !paused) {
+    if (active < 0) active = 1 - i; // first press starts the opponent's clock
+    else if (active === i) { t[i] += Math.max(0, +inc.value || 0) * 1000; active = 1 - i; }
+  }
+  render();
+}
+
+function reset() {
+  const ms = Math.max(0.1, +min.value || 5) * 60000;
+  t = [ms, ms]; active = -1; paused = over = false;
+  render();
+}
+
+el.forEach((e, i) => e.onpointerdown = () => press(i));
+$('pause').onclick = () => { sync(); if (active >= 0 && !over) paused = !paused; render(); };
+$('reset').onclick = reset;
+sel.onchange = () => { [min.value, inc.value] = sel.value.split('+'); reset(); };
+min.onchange = inc.onchange = () => { sel.value = ''; reset(); };
+addEventListener('keydown', e => {
+  if (e.code === 'Space') { e.preventDefault(); press(active < 0 ? 0 : active); }
+});
+setInterval(() => { sync(); render(); }, 50);
+
+sel.value = '5+3';
+sel.onchange();
+</script>
